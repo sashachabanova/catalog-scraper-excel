@@ -1,17 +1,18 @@
 """Формирование и оформление Excel-файла с собранными данными.
 
-Модуль принимает список книг (объекты scraper.Book) и создаёт книгу Excel
-через openpyxl:
-- лист "Catalog" — таблица с товарами (закреплённая шапка, автоширина,
-  форматы чисел, гиперссылки);
-- лист "Summary" — краткая сводка (количество, средняя/мин/макс цена,
+Модуль принимает список позиций каталога (объекты scraper.Book) и создаёт книгу
+Excel через openpyxl:
+- лист "Catalog" — таблица с позициями (закреплённая шапка, автоширина,
+  числовые форматы, гиперссылки);
+- лист "Summary" — сводка (количество, средняя/мин/макс цена,
   распределение по рейтингам).
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -23,7 +24,8 @@ SHEET_DATA = "Catalog"
 SHEET_SUMMARY = "Summary"
 
 # Заголовок таблицы: (название столбца, ширина-минимум, формат числа).
-COLUMNS = [
+# Должен соответствовать порядку значений, возвращаемых book.as_row().
+COLUMNS: list[tuple[str, int, str | None]] = [
     ("Название", 40, None),
     ("Цена", 12, "#,##0.00"),
     ("Валюта", 10, None),
@@ -45,7 +47,7 @@ TITLE_FONT = Font(bold=True, size=14, color="305496")
 LABEL_FONT = Font(bold=True)
 
 
-def _autosize(worksheet, margin: int = 2, max_width: int = 70) -> None:
+def _autosize(worksheet: Any, margin: int = 2, max_width: int = 70) -> None:
     """Подгоняет ширину столбцов под содержимое с небольшим запасом."""
     for column_cells in worksheet.columns:
         letter = get_column_letter(column_cells[0].column)
@@ -59,7 +61,7 @@ def _autosize(worksheet, margin: int = 2, max_width: int = 70) -> None:
         worksheet.column_dimensions[letter].width = min(longest + margin, max_width)
 
 
-def _write_data_sheet(worksheet, books: Iterable) -> None:
+def _write_data_sheet(worksheet: Any, books: Iterable[Any]) -> None:
     """Заполняет лист с данными и оформляет его."""
     # Шапка.
     for col_index, (name, _min_width, _fmt) in enumerate(COLUMNS, start=1):
@@ -75,13 +77,13 @@ def _write_data_sheet(worksheet, books: Iterable) -> None:
         for col_index, value in enumerate(book.as_row(), start=1):
             cell = worksheet.cell(row=row_index, column=col_index, value=value)
             cell.border = BORDER
-            fmt = COLUMNS[col_index - 1][2]
+            col_name, _min_width, fmt = COLUMNS[col_index - 1]
             if fmt and value is not None:
                 cell.number_format = fmt
-            if COLUMNS[col_index - 1][0] == "Ссылка" and value:
+            if col_name == "Ссылка" and value:
                 cell.hyperlink = value
                 cell.font = LINK_FONT
-            if COLUMNS[col_index - 1][0] in ("Цена", "Доступно, шт.", "Рейтинг"):
+            if col_name in ("Цена", "Доступно, шт.", "Рейтинг"):
                 cell.alignment = Alignment(horizontal="right")
 
     # Закреплённая шапка + автофильтр.
@@ -92,8 +94,8 @@ def _write_data_sheet(worksheet, books: Iterable) -> None:
     _autosize(worksheet)
 
 
-def _compute_summary(books: list) -> dict:
-    """Считает сводные показатели по списку книг."""
+def _compute_summary(books: list[Any]) -> dict[str, Any]:
+    """Считает сводные показатели по собранным позициям."""
     prices = [b.price for b in books if b.price is not None]
     distribution = {rating: 0 for rating in range(1, 6)}
     for book in books:
@@ -110,16 +112,20 @@ def _compute_summary(books: list) -> dict:
     }
 
 
-def _write_summary_sheet(worksheet, summary: dict) -> None:
+def _write_summary_sheet(
+    worksheet: Any,
+    summary: dict[str, Any],
+    title: str = "Сводка по выгрузке каталога",
+) -> None:
     """Заполняет лист Summary со сводкой."""
-    worksheet["A1"] = "Сводка по каталогу books.toscrape.com"
+    worksheet["A1"] = title
     worksheet["A1"].font = TITLE_FONT
     worksheet.merge_cells("A1:B1")
 
-    rows = [
+    rows: list[tuple[str, Any]] = [
         ("Показатель", "Значение"),
-        ("Всего товаров собрано", summary["total"]),
-        ("Товаров с корректной ценой", summary["with_price"]),
+        ("Всего позиций собрано", summary["total"]),
+        ("Позиций с корректной ценой", summary["with_price"]),
         ("Средняя цена", summary["avg_price"]),
         ("Минимальная цена", summary["min_price"]),
         ("Максимальная цена", summary["max_price"]),
@@ -133,7 +139,6 @@ def _write_summary_sheet(worksheet, summary: dict) -> None:
         label_cell.border = BORDER
         value_cell.border = BORDER
         if offset == 0:
-            # строки-заголовки
             for cell in (label_cell, value_cell):
                 cell.font = HEADER_FONT
                 cell.fill = HEADER_FILL
@@ -167,7 +172,11 @@ def _write_summary_sheet(worksheet, summary: dict) -> None:
     worksheet.column_dimensions["B"].width = 16
 
 
-def export_to_excel(books: list, output_path: str) -> dict:
+def export_to_excel(
+    books: list[Any],
+    output_path: str,
+    summary_title: str = "Сводка по выгрузке каталога",
+) -> dict[str, Any]:
     """Создаёт Excel-файл с данными и сводкой. Возвращает сводку."""
     workbook = Workbook()
 
@@ -177,7 +186,7 @@ def export_to_excel(books: list, output_path: str) -> dict:
 
     summary = _compute_summary(books)
     summary_sheet = workbook.create_sheet(SHEET_SUMMARY)
-    _write_summary_sheet(summary_sheet, summary)
+    _write_summary_sheet(summary_sheet, summary, title=summary_title)
 
     workbook.save(output_path)
     logger.info("Результат сохранён в %s", output_path)
